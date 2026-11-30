@@ -4,9 +4,10 @@
 #
 # usbdevice -- generic USB gadget bring-up for adbd, using configfs + FunctionFS.
 #
-# Board-agnostic: it binds to the first available USB Device Controller (UDC).
-# When no UDC exists (e.g. the port is in host mode) it is a harmless no-op, so
-# the associated service can be enabled unconditionally.
+# Board-agnostic: it binds to the first available USB Device Controller (UDC),
+# waiting briefly for one to appear because the UDC driver may load after this
+# unit starts. When no UDC appears (e.g. the port is in host mode) it is a
+# harmless no-op, so the associated service can be enabled unconditionally.
 #
 # Usage: usbdevice start|stop|status|restart
 #
@@ -102,6 +103,19 @@ first_udc() {
 		[ -e "${udc}" ] || return 0
 		printf '%s\n' "${udc##*/}"
 		return 0
+	done
+}
+
+# Some boards leave the OTG port role unresolved (no Type-C controller), so
+# the UDC never presents to a host. Select device mode for switches still in
+# "none"; leave host/device roles untouched.
+usb_role_device() {
+	for r in /sys/class/usb_role/*; do
+		[ -e "${r}/role" ] || continue
+		[ "$(cat "${r}/role" 2>/dev/null)" = "none" ] || continue
+		if printf 'device\n' > "${r}/role" 2>/dev/null; then
+			echo "usbdevice: $(basename "${r}") -> device"
+		fi
 	done
 }
 
@@ -214,10 +228,30 @@ net_prepare() {
 
 gadget_start() {
 	udc=$(first_udc)
+	# The UDC can appear after this unit starts: the UDC driver (for example
+	# tegra-xudc) may still be loading. Wait briefly before treating "no UDC"
+	# as host mode. ADBD_UDC_WAIT_TENTHS sets the wait in 0.1 s steps.
+	if [ -z "${udc}" ]; then
+		wait_tenths=${ADBD_UDC_WAIT_TENTHS:-50}
+		case ${wait_tenths} in
+			''|*[!0-9]*) wait_tenths=50 ;;
+		esac
+		i=0
+		while [ "${i}" -lt "${wait_tenths}" ]; do
+			sleep 0.1
+			udc=$(first_udc)
+			if [ -n "${udc}" ]; then
+				break
+			fi
+			i=$((i + 1))
+		done
+	fi
 	if [ -z "${udc}" ]; then
 		echo "usbdevice: no USB Device Controller; nothing to do"
 		return 0
 	fi
+
+	usb_role_device
 
 	[ -d "${CONFIGFS}" ] || {
 		echo "usbdevice: configfs not available" >&2

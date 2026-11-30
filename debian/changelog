@@ -1,3 +1,19 @@
+adbd (1.0.14-1) unstable; urgency=medium
+
+  * usbdevice: select device mode for unresolved usb_role switches before
+    binding the gadget. Boards without a Type-C controller leave the OTG port
+    at role "none", so the host never sees the device.
+
+ -- RoboParty <2321901849@qq.com>  Mon, 30 Nov 2026 19:20:00 +0800
+
+adbd (1.0.13-1) unstable; urgency=medium
+
+  * usbdevice: wait briefly for a UDC to appear before giving up. The UDC
+    driver can load after the service starts (e.g. tegra-xudc on Jetson), so
+    the gadget was never set up and adbd did not start.
+
+ -- RoboParty <2321901849@qq.com>  Mon, 30 Nov 2026 18:47:00 +0800
+
 adbd (1.0.12-1) unstable; urgency=medium
 
   * Default ADBD_USER to empty so adbd and adb shell run as root, restoring
