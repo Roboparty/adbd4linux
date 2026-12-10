@@ -1,20 +1,20 @@
 [submodule "adb"]
 	path = thirdparty/adb
-	url = https://android.googlesource.com/platform/packages/modules/adb
+	url = https://github.com/aosp-mirror-neo/platform_packages_modules_adb.git
 	branch = master
 [submodule "thirdparty/core"]
 	path = thirdparty/core
-	url = https://android.googlesource.com/platform/system/core
+	url = https://github.com/aosp-mirror/platform_system_core.git
 	branch = master
 [submodule "thirdparty/libbase"]
 	path = thirdparty/libbase
-	url = https://android.googlesource.com/platform/system/libbase
+	url = https://github.com/aosp-mirror-neo/platform_system_libbase.git
 	branch = master
 [submodule "thirdparty/logging"]
 	path = thirdparty/logging
-	url = https://android.googlesource.com/platform/system/logging
+	url = https://github.com/aosp-mirror-neo/platform_system_logging.git
 	branch = master
 [submodule "thirdparty/fmtlib"]
 	path = thirdparty/fmtlib
-	url = https://android.googlesource.com/platform/external/fmtlib
+	url = https://github.com/aosp-mirror-neo/platform_external_fmtlib.git
 	branch = master
