@@ -20,7 +20,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          submodules: recursive
+          fetch-depth: 1
+
+      - name: Checkout submodules
+        # The AOSP submodules are large and only one commit is built; fetch
+        # just the pinned commit instead of full history.
+        run: |
+          set -euo pipefail
+          git submodule sync --recursive
+          git submodule update --init --recursive --depth 1
 
       - name: Tag vs changelog version check
         if: startsWith(github.ref, 'refs/tags/v')
