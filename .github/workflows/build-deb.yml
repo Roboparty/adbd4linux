@@ -23,12 +23,26 @@ jobs:
           fetch-depth: 1
 
       - name: Checkout submodules
-        # The AOSP submodules are large and only one commit is built; fetch
-        # just the pinned commit instead of full history.
+        # The AOSP submodules are large and only one commit is built. Fetch
+        # each pinned commit directly: git submodule update --depth 1 fails on
+        # the self-hosted runner when the pinned commit is not a branch tip.
         run: |
           set -euo pipefail
           git submodule sync --recursive
-          git submodule update --init --recursive --depth 1
+          git config --file .gitmodules --get-regexp '^submodule\..*\.url$' |
+          while read -r key url; do
+            name=${key#submodule.}
+            name=${name%.url}
+            path=$(git config --file .gitmodules --get "submodule.$name.path")
+            sha=$(git ls-tree HEAD -- "$path" | awk '{print $3}')
+            [ -n "$sha" ] || { echo "missing gitlink: $path" >&2; exit 1; }
+            rm -rf "$path"
+            git init -q "$path"
+            git -C "$path" remote add origin "$url"
+            git -C "$path" fetch -q --depth 1 origin "$sha"
+            git -C "$path" checkout -q FETCH_HEAD
+            echo "submodule $path -> ${sha:0:7}"
+          done
 
       - name: Tag vs changelog version check
         if: startsWith(github.ref, 'refs/tags/v')
