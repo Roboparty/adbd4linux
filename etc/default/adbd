@@ -1,0 +1,10 @@
+# Configuration for adbd-tcp.service (standalone ADB daemon over TCP/VSOCK).
+# USB gadget mode is handled by usbdevice.service; this file configures the
+# network daemon only, loaded through the systemd EnvironmentFile.
+
+# ADBD_USB=0 disables USB/FunctionFS discovery for this daemon instance.
+ADBD_USB=0
+
+# Network transport. tcp:<port> listens on all interfaces; use
+# tcp:127.0.0.1:<port> for loopback only.
+ADBD_LISTEN=tcp:5555

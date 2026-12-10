@@ -1,1 +1,2 @@
 /usr/lib/systemd/system/usbdevice.service etc/systemd/system/sysinit.target.wants/usbdevice.service
+/usr/lib/systemd/system/adbd-tcp.service etc/systemd/system/multi-user.target.wants/adbd-tcp.service

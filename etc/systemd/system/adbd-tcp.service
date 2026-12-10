@@ -1,0 +1,13 @@
+[Unit]
+Description=ADB daemon over TCP
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=-/etc/default/adbd
+ExecStart=/usr/bin/adbd
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
