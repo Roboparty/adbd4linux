@@ -20,6 +20,7 @@ DEFAULTS=/etc/default/adbd-gadget
 ADBD=/usr/bin/adbd
 BIND_WATCHER_PID=/run/usbdevice-bind.pid
 BIND_WATCHER_LOG=/tmp/usbdevice-bind.log
+REBIND_MARKER=/run/usbdevice-rebound
 
 if [ -r "${DEFAULTS}" ]; then
 	# shellcheck disable=SC1090
@@ -226,6 +227,28 @@ net_prepare() {
 	ln -s "${G}/functions/${NCM_FUNCTION}" "${G}/configs/c.1/${NCM_FUNCTION}"
 }
 
+# One-shot USB re-enumeration after boot. A host that stayed attached while the
+# board rebooted can keep a stale device entry; a forced disconnect/connect
+# makes it enumerate again. Skipped when no host is attached.
+# Unbinding needs adbd stopped first, so this restarts the whole gadget.
+rebind_once_later() {
+	delay="${ADBD_REBIND_DELAY:-3}"
+	case ${delay} in
+		''|*[!0-9]*) delay=3 ;;
+	esac
+	[ "${delay}" -gt 0 ] || return 0
+	[ -e "${REBIND_MARKER}" ] && return 0
+	(
+		sleep "${delay}"
+		[ -e "${REBIND_MARKER}" ] && exit 0
+		state=$(cat "/sys/class/udc/${udc}/state" 2>/dev/null || true)
+		# No host attached: nothing to re-enumerate.
+		[ "${state}" = "not attached" ] && exit 0
+		: > "${REBIND_MARKER}"
+		"${0}" restart >/dev/null 2>&1
+	) </dev/null >/dev/null 2>&1 &
+}
+
 gadget_start() {
 	udc=$(first_udc)
 	# The UDC can appear after this unit starts: the UDC driver (for example
@@ -266,7 +289,9 @@ gadget_start() {
 
 	if [ -d "${G}" ] && [ -n "$(cat "${G}/UDC" 2>/dev/null)" ]; then
 		echo "usbdevice: gadget already bound"
+		udc=$(cat "${G}/UDC")
 		bind_watcher_start
+		rebind_once_later
 		return 0
 	fi
 
@@ -326,6 +351,7 @@ gadget_start() {
 		exit 1
 	fi
 	echo "usbdevice: bound to ${udc}"
+	rebind_once_later
 	trap - EXIT HUP INT TERM
 }
 
@@ -368,11 +394,16 @@ case "${1:-status}" in
 		gadget_stop
 		gadget_start
 		;;
+	rebind)
+		: > "${REBIND_MARKER}"
+		gadget_stop
+		gadget_start
+		;;
 	status)
 		gadget_status
 		;;
 	*)
-		echo "Usage: $0 {start|stop|restart|status}" >&2
+		echo "Usage: $0 {start|stop|restart|rebind|status}" >&2
 		exit 1
 		;;
 esac

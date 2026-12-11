@@ -1,6 +1,11 @@
 # Configuration for the USB ADB gadget (usbdevice / adbd).
 # Sourced by /usr/bin/usbdevice. All values are optional.
 
+# One-shot USB re-enumeration after boot, in seconds. Some hosts keep a stale
+# device entry when the board reboots with the cable attached; a forced
+# disconnect/connect makes them re-enumerate. 0 disables it.
+#ADBD_REBIND_DELAY=3
+
 # USB identity. Defaults use Google's adb vendor/product IDs so that host adb
 # and common udev rules recognise the device out of the box.
 ADBD_GADGET_IDVENDOR=0x18d1
