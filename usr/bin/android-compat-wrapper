@@ -4,6 +4,9 @@
 set -eu
 
 name=$(basename "$0")
+if [ "$name" = screencap ] && [ -r /run/scrcpy-display.env ]; then
+    . /run/scrcpy-display.env
+fi
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 python=${PYTHON:-$(command -v python3 2>/dev/null || true)}
 if [ -z "$python" ]; then
