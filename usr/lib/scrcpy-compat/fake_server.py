@@ -545,8 +545,14 @@ def encoder_commands(source):
     requested = os.getenv("SCRCPY_COMPAT_ENCODER", "auto")
     if source == "kms" and requested in ("auto", "cedarc"):
         helper = ROOT / "cedarc.py"
-        if os.access(helper, os.R_OK) and os.path.exists("/dev/cedar_dev_ve2"):
-            yield "cedarc", [sys.executable, str(helper), str(WIDTH), str(HEIGHT)]
+        if os.access(helper, os.R_OK):
+            try:
+                from cedarc import input_modes
+            except ImportError:
+                pass
+            else:
+                for mode in input_modes(WIDTH, HEIGHT):
+                    yield f"cedarc-{mode}", [sys.executable, str(helper), str(WIDTH), str(HEIGHT), mode]
     yield "libx264", software_command(source)
 
 
@@ -591,7 +597,7 @@ def stream_display(sock, source):
             units.close()
         if select.select([sock], [], [], 0)[0]:
             return
-        action = "using libx264" if hardware else "ending stream"
+        action = "trying next encoder" if hardware else "ending stream"
         print(f"{name}: {reason}; {action}", file=sys.stderr)
 
 

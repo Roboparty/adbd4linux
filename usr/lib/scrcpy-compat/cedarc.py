@@ -6,14 +6,32 @@ import fcntl
 import mmap
 import os
 from pathlib import Path
+import select
 import signal
 import struct
 import sys
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 
 P, I, U = c.c_void_p, c.c_int, c.c_uint32
 RUNTIME = Path('/usr/lib/aarch64-linux-gnu')
+G2D = '/dev/g2d'
+HEAP = '/dev/dma_heap/system'
+G2D_SIZE = (800, 480)
+
+
+def input_modes(width, height):
+    if not os.path.exists('/dev/cedar_dev_ve2'):
+        return
+    if ((width, height) == G2D_SIZE and os.access(G2D, os.R_OK | os.W_OK)
+            and os.access(HEAP, os.R_OK)):
+        try:
+            compatible = Path('/proc/device-tree/compatible').read_bytes().split(b'\0')
+        except OSError:
+            compatible = []
+        if b'arm,sun60iw2p1' in compatible:
+            yield 'g2d'
+    yield 'copy'
 
 
 class Resources(c.Structure):
@@ -66,7 +84,8 @@ class Scanout:
         finally:
             self.free_crtc(ptr)
 
-    def copy_to(self, dst):
+    @contextmanager
+    def buffer(self):
         ptr = self.get_fb(self.fd, self.active_fb(self.crtc))
         with ExitStack() as stack:
             stack.callback(self.free_fb, ptr)
@@ -79,16 +98,70 @@ class Scanout:
             prime = I()
             check(self.export(self.fd, fb.handles[0], os.O_CLOEXEC, c.byref(prime)))
             stack.callback(os.close, prime.value)
-            size = fb.pitches[0] * fb.height
-            buf = stack.enter_context(mmap.mmap(prime.value, size, access=mmap.ACCESS_READ))
+            yield prime.value, fb.pitches[0] * fb.height
+
+    def copy_to(self, dst):
+        with self.buffer() as (prime, size), ExitStack() as stack:
+            buf = stack.enter_context(mmap.mmap(prime, size, access=mmap.ACCESS_READ))
             # DMA_BUF_IOCTL_SYNC: READ | START, then READ | END before unmapping.
-            fcntl.ioctl(prime.value, 0x40086200, struct.pack('Q', 1))
-            stack.callback(fcntl.ioctl, prime.value, 0x40086200, struct.pack('Q', 5))
+            fcntl.ioctl(prime, 0x40086200, struct.pack('Q', 1))
+            stack.callback(fcntl.ioctl, prime, 0x40086200, struct.pack('Q', 5))
             view = stack.enter_context(memoryview(buf))
             memoryview((c.c_ubyte * size).from_address(dst)).cast('B')[:] = view
 
 
-def stream(width, height, out):
+class G2DInput:
+    # sunxi-g2d.h (sun60iw2): g2d_image_enh, 116 bytes. Use DMA-BUF fds
+    # only. Global alpha produced black frames on the tested BSP.
+    XRGB8888, NV12 = 4, 0x28
+    BITBLT_H = 0x55
+    DMA_HEAP_IOCTL_ALLOC = 0xc0184800
+    IMAGE = struct.Struct('<III24xII20xII24xIIiII')
+
+    @staticmethod
+    def image(fd, fmt):
+        width, height = G2D_SIZE
+        return G2DInput.IMAGE.pack(
+            1, 0, fmt, width, height, width, height,  # buffer, color, format, size, clip
+            255, 0, fd, 0, int(fmt == G2DInput.NV12))  # pixel alpha, fd, limited YUV
+
+    def __init__(self, stack):
+        self.device = os.open(G2D, os.O_RDWR)
+        stack.callback(os.close, self.device)
+        width, height = G2D_SIZE
+        # VE can read past the last row. Keep headroom in our own buffer;
+        # never submit the application's unpadded XR24 scanout to VE.
+        self.size = width * height * 3 // 2 + 65536
+        request = bytearray(struct.pack('<QIIQ', self.size, 0, os.O_RDWR | os.O_CLOEXEC, 0))
+        with open(HEAP, 'rb') as heap:
+            check(fcntl.ioctl(heap, self.DMA_HEAP_IOCTL_ALLOC, request))
+            self.fd = struct.unpack_from('<I', request, 8)[0]
+            stack.callback(os.close, self.fd)
+        if not self.fd:
+            raise RuntimeError('CedarC requires a positive shared fd')
+
+    def convert(self, screen, src):
+        with screen.buffer() as (prime, size):
+            if os.lseek(prime, 0, os.SEEK_END) < size:
+                raise ValueError('short scanout buffer')
+            os.lseek(prime, 0, os.SEEK_SET)
+            fence = select.poll()
+            fence.register(prime, select.POLLIN)
+            if fence.poll(50) != [(prime, select.POLLIN)]:
+                raise RuntimeError('scanout write fence not ready')
+            # Synchronous G2D_CMD_BITBLT_H: flags, source, destination.
+            blit = bytearray(4) + self.image(prime, self.XRGB8888) + self.image(self.fd, self.NV12)
+            check(fcntl.ioctl(self.device, self.BITBLT_H, blit))
+        I.from_buffer(src, 360).value = self.fd  # nShareBufFd
+
+    def validate_mapping(self, src):
+        y, uv = struct.unpack_from('<QQ', src, 24)
+        width, height = G2D_SIZE
+        if not y or y % mmap.PAGESIZE or y + self.size > 2**32 or uv != y + width * height:
+            raise RuntimeError('invalid CedarC NV12 mapping')
+
+
+def stream(width, height, out, mode='copy'):
     if not (0 < width <= 1920 and 0 < height <= 1088 and width % 16 == height % 16 == 0):
         raise ValueError('unsupported CedarC dimensions')
     # Only the accessed fields are described below. The sizes and offsets were
@@ -115,6 +188,7 @@ def stream(width, height, out):
         fd = os.open('/dev/dri/card0', os.O_RDWR)
         stack.callback(os.close, fd)
         screen = Scanout(fd, width, height)
+        converter = G2DInput(stack) if mode == 'g2d' else None
         check(c.CFUNCTYPE(I)(ops[0])())
         stack.callback(c.CFUNCTYPE(None)(ops[2]))
         handle = create(0)  # VENC_CODEC_H264
@@ -122,7 +196,8 @@ def stream(width, height, out):
             raise RuntimeError('VideoEncCreate failed')
         stack.callback(destroy, handle)
         config = c.create_string_buffer(80)
-        struct.pack_into('<6I', config, 4, width, height, width, height, width, 17)  # BGRA
+        pixel_format = 0 if converter else 17  # VENC_PIXEL_YUV420SP or BGRA
+        struct.pack_into('<6I', config, 4, width, height, width, height, width, pixel_format)
         struct.pack_into('<Q', config, 32, c.addressof(ops.contents))
         h264 = c.create_string_buffer(408)
         # High/CABAC: Main/CAVLC produced corrupt slices on this BSP.
@@ -130,8 +205,9 @@ def stream(width, height, out):
         struct.pack_into('<14i', h264, 0, 100, level, 1, 45, 12, 45, 12, 26, 0, 30, 30, 2000000, 30, 0)
         check(setup(handle, 0x100, h264))
         check(init(handle, config))
-        check(alloc(handle, (U * 3)(2, width * height * 4, width * height * 2)))
-        stack.callback(release, handle)
+        if not converter:
+            check(alloc(handle, (U * 3)(2, width * height * 4, width * height * 2)))
+            stack.callback(release, handle)
         header = c.create_string_buffer(16)
         check(params(handle, 0x101, header))
         config_data = c.string_at(*struct.unpack_from('<QI', header))
@@ -140,14 +216,24 @@ def stream(width, height, out):
         while True:
             time.sleep(max(0, start + frame / 30 - time.monotonic()))
             src, dst = c.create_string_buffer(376), c.create_string_buffer(216)
-            check(acquire(handle, src))
+            if converter:
+                converter.convert(screen, src)
+            else:
+                check(acquire(handle, src))
+                screen.copy_to(P.from_buffer(src, 40).value)
+                check(flush(handle, src))
             struct.pack_into('<q', src, 8, frame * 1000000 // 30)
-            screen.copy_to(P.from_buffer(src, 40).value)
-            check(flush(handle, src))
             check(submit(handle, src))
-            check(encode(handle))
-            check(used(handle, src))
-            check(recycle(handle, src))
+            try:
+                if converter:
+                    converter.validate_mapping(src)
+                check(encode(handle))
+            finally:
+                # AlreadyUsedInputBuffer also unmaps shared fds on this BSP.
+                result = used(handle, src)
+            check(result)
+            if not converter:
+                check(recycle(handle, src))
             check(receive(handle, dst))
             try:
                 out.write(b'\0\0\0\1\x09\xf0')
@@ -171,7 +257,11 @@ if __name__ == '__main__':
         os.dup2(2, 1)
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         try:
-            stream(int(sys.argv[1]), int(sys.argv[2]), output)
+            width, height = int(sys.argv[1]), int(sys.argv[2])
+            mode = sys.argv[3] if len(sys.argv) > 3 else 'copy'
+            if mode not in input_modes(width, height):
+                raise ValueError(f'unavailable input mode: {mode}')
+            stream(width, height, output, mode)
         except BrokenPipeError:
             pass
         except (OSError, AttributeError, ValueError, RuntimeError) as exc:
