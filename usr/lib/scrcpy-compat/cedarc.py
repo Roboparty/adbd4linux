@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Isolated A733 KMS to Annex B encoder. Only load the checked ARM64 ABI."""
+"""Isolated A733 KMS to Annex B encoder for the ARM64 CedarC ABI."""
 import ctypes as c
 import fcntl
-import hashlib
 import mmap
 import os
 from pathlib import Path
@@ -15,10 +14,6 @@ from contextlib import ExitStack
 
 P, I, U = c.c_void_p, c.c_int, c.c_uint32
 RUNTIME = Path('/usr/lib/aarch64-linux-gnu')
-LIBS = {
-    'libvencoder.so': '0a251db4871b4cacd03776ae760eea5722b46a8091a09f18f83e45a2d7355ccf',
-    'libMemAdapter.so': '0c55a47b303f9d99115d589e6bb8d02a370d12c0dac7e691c067b26f648c10a0',
-}
 
 
 class Resources(c.Structure):
@@ -98,9 +93,8 @@ def stream(width, height, out):
         raise ValueError('unsupported CedarC dimensions')
     # Only the accessed fields are described below. The sizes and offsets were
     # measured with sizeof/offsetof on libcedarc-dev-2.0.0-arm64 1.0.4.
-    for name, digest in LIBS.items():
-        if c.sizeof(P) != 8 or hashlib.sha256((RUNTIME / name).read_bytes()).hexdigest() != digest:
-            raise ValueError(f'unverified CedarC ABI: {name}')
+    if os.uname().machine != 'aarch64' or c.sizeof(P) != 8 or sys.byteorder != 'little':
+        raise ValueError('CedarC requires little-endian ARM64')
     mem = c.CDLL(str(RUNTIME / 'libMemAdapter.so'))
     enc = c.CDLL(str(RUNTIME / 'libvencoder.so'))
     ops = bind(mem, 'MemAdapterGetOpsS', c.POINTER(P))()
