@@ -3,7 +3,7 @@ Section: devel
 Priority: optional
 Maintainer: wentywenty <2321901849@qq.com>
 Build-Depends: debhelper-compat (= 13), cmake (>= 3.22), pkg-config, patch,
- ffmpeg, libbrotli-dev, liblz4-dev, libzstd-dev
+ python3, ffmpeg, libbrotli-dev, liblz4-dev, libzstd-dev
 Standards-Version: 4.6.0
 Rules-Requires-Root: no
 Homepage: https://android.googlesource.com/platform/packages/modules/adb

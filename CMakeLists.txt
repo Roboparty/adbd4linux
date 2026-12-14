@@ -73,6 +73,9 @@ include(CTest)
 if(BUILD_TESTING)
     add_executable(linux_ffs_binding_test tests/linux_ffs_binding_test.cpp cmake/linux_ffs_binding.cpp)
     add_test(NAME linux_ffs_binding COMMAND linux_ffs_binding_test)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME scrcpy_compat COMMAND ${Python3_EXECUTABLE} -B -m unittest discover
+             -s ${CMAKE_CURRENT_SOURCE_DIR}/tests -p test_scrcpy*.py)
 endif()
 
 set(FMT_INSTALL OFF CACHE BOOL "" FORCE)
