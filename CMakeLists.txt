@@ -103,9 +103,12 @@ add_custom_target(scrcpy_test_stream ALL DEPENDS "${SCRCPY_TEST_STREAM}")
 
 install(PROGRAMS usr/bin/app_process DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(PROGRAMS usr/bin/scrcpy-display DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(PROGRAMS usr/lib/scrcpy-compat/fake_server.py DESTINATION ${CMAKE_INSTALL_LIBDIR}/scrcpy-compat)
+install(DIRECTORY usr/lib/scrcpy-compat/
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/scrcpy-compat
+        USE_SOURCE_PERMISSIONS
+        FILES_MATCHING PATTERN "*.py"
+        PATTERN "__pycache__" EXCLUDE)
 install(FILES "${SCRCPY_TEST_STREAM}" DESTINATION ${CMAKE_INSTALL_LIBDIR}/scrcpy-compat)
-install(FILES usr/lib/scrcpy-compat/cedarc.py DESTINATION ${CMAKE_INSTALL_LIBDIR}/scrcpy-compat)
 
 # Android command shims for the Linux desktop: screencap/screenrecord/input,
 # getprop/setprop, wm, logcat, dumpsys and settings.
