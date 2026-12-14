@@ -193,7 +193,7 @@ uint32 packet_size
 
 标志位：`1 << 63` session、`1 << 62` codec config、`1 << 61` 关键帧。
 
-当前实现用 ffmpeg `x11grab` 输出 H.264，按 AUD（NAL type 9）切分 access unit，
+默认探测 DRM/KMS，显式指定 X11 或 KMS 探测失败则用 `x11grab`。按 AUD（NAL type 9）切分 H.264 access unit，
 约 30 FPS。采集关闭光标绘制（`draw_mouse=0`），光标由主机本地显示。
 
 已处理的 `ControlMessageReader` 消息：
@@ -212,7 +212,7 @@ X11 后端通过 `libX11`、`libXtst` 把输入映射到 `DISPLAY`；没有 X11 
 
 - 只提供屏幕、触控、键盘和滚轮路径；音频关闭。
 - 没有 Android 剪贴板、通知、摄像头、UHID 等能力。
-- 视频需要 `Xvfb` 和 `ffmpeg`。
+- 视频需要 FFmpeg；KMS 需 ffprobe 和读取活动平面的权限，虚拟桌面需 Xvfb。
 - type `4` 映射为 Escape，是桌面近似语义。
 - 高分屏和大量小文件受 ffmpeg/x264 和 USB 链路限制。
 
@@ -230,7 +230,7 @@ X11 后端通过 `libX11`、`libXtst` 把输入映射到 `DISPLAY`；没有 X11 
   Android release/SDK 默认 15/35，可用 `ANDROID_COMPAT_RELEASE` /
   `ANDROID_COMPAT_SDK` 覆盖。
 - `settings`/`getprop` 优先写 `/run`，不可写时退回用户主目录。
-- `screencap` 使用 ffmpeg `x11grab`；`screenrecord` 使用 x264。
+- `screencap` 支持 `kmsgrab` 和 `x11grab`；`screenrecord` 使用 X11 和 x264。
 - `input text` 只支持 ASCII/Latin-1，非 ASCII 文本会跳过。
 - `wm` 不能修改 Xvfb 尺寸，写操作返回失败。
 - `logcat -c` 不会清空 journald，只提示后退出。

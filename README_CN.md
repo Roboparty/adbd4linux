@@ -251,13 +251,13 @@ loopback。`adbd-smb disable` 会移除共享并停止 `smbd`。
 
 ### scrcpy
 
-主机使用原生 scrcpy 5.x，目标通过兼容入口提供 Linux/X11 桌面：
+主机使用原生 scrcpy 5.x。未指定 X11 时，兼容入口优先用 `ffprobe` 探测 `/dev/dri/card0`，通过 FFmpeg `kmsgrab` 采集活动平面（线性 XR24），以 libx264 编码，目标 30 FPS。需要读 DRM 帧缓冲的权限。
 
 ```bash
 scrcpy --no-audio
 ```
 
-目标侧先启动显示环境：
+如需镜像 X11 虚拟桌面，在目标侧先启动：
 
 ```bash
 sudo scrcpy-display
@@ -272,13 +272,16 @@ sudo scrcpy-display
 
 | 变量 | 含义 |
 | --- | --- |
-| `SCRCPY_COMPAT_DISPLAY` | X11 display，默认 `:99` |
+| `SCRCPY_COMPAT_STREAM` | 未指定 X11 时显式播放带 AUD 的 H.264 测试文件；默认 320×240 |
+| `SCRCPY_COMPAT_DISPLAY` | 指定后优先使用 X11；未指定且 KMS 探测失败时使用 `:99` |
 | `SCRCPY_COMPAT_WIDTH` / `SCRCPY_COMPAT_HEIGHT` | 采集尺寸 |
 | `SCRCPY_COMPAT_FFMPEG` | ffmpeg 可执行文件 |
 | `SCRCPY_COMPAT_DEVICE_NAME` | scrcpy 显示的设备名 |
 | `SCRCPY_COMPAT_UINPUT_NAME` | uinput 设备名 |
 
-这是 Linux/Xvfb 兼容层，不是完整 Android scrcpy server：音频关闭，
+KMS 读帧通常需要 DRM master 或 CAP_SYS_ADMIN（本机用 root）。停止虚拟桌面用 `scrcpy-display --stop`。`screencap -p` 支持 KMS；`screenrecord` 和 `wm` 仍面向 X11。
+
+这是 Linux 兼容层，不是完整 Android scrcpy server：音频关闭，
 不支持 Android 剪贴板/通知/摄像头，非 ASCII 文本注入会跳过。
 
 ### Android 风格命令
