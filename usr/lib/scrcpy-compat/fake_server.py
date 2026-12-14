@@ -453,13 +453,17 @@ def write_video_header(sock):
     write_all(sock, struct.pack(">III", 0x80000000, WIDTH + WIDTH % 2, HEIGHT + HEIGHT % 2))
 
 
-def iter_pipe_units(pipe, video):
+def iter_pipe_units(pipe, video, timeout=None):
     pending = b""
+    deadline = time.monotonic() + timeout if timeout else None
     while True:
         # Video is send-only. EOF also wakes us if the encoder has stalled.
-        ready, _, _ = select.select([pipe, video], [], [])
+        remaining = max(0, deadline - time.monotonic()) if deadline else None
+        ready, _, _ = select.select([pipe, video], [], [], remaining)
         if video in ready:
-            return
+            raise EOFError
+        if not ready or (deadline and time.monotonic() >= deadline):
+            raise TimeoutError("encoder stalled")
         chunk = os.read(pipe.fileno(), 65536)
         if not chunk:
             break
@@ -482,8 +486,11 @@ def iter_pipe_units(pipe, video):
                 break
             end = starts[1]
             yield pending[:end]
+            if timeout:
+                deadline = time.monotonic() + timeout
             pending = pending[end:]
-    if pending:
+    # A failed helper can leave an incomplete access unit in the pipe.
+    if pending and not timeout:
         yield pending
 
 
@@ -491,12 +498,16 @@ def send_config(sock, unit):
     # scrcpy 5.x requires a separate config packet before the first video frame.
     starts = list(re.finditer(rb"\x00\x00\x00?\x01(.)", unit, re.S))
     config = bytearray()
+    types = set()
     for index, match in enumerate(starts):
-        if match[1][0] & 31 in (7, 8):  # Annex B SPS and PPS
+        kind = match[1][0] & 31
+        types.add(kind)
+        if kind in (7, 8):  # Annex B SPS and PPS
             end = starts[index + 1].start() if index + 1 < len(starts) else len(unit)
             config.extend(unit[match.start():end])
-    if config:
-        write_all(sock, struct.pack(">QI", 1 << 62, len(config)) + config)
+    if not {5, 7, 8}.issubset(types):
+        raise ValueError("expected SPS, PPS and IDR")
+    write_all(sock, struct.pack(">QI", 1 << 62, len(config)) + config)
 
 
 def send_units(sock, units, pts=0):
@@ -530,13 +541,19 @@ def software_command(source):
     ]
 
 
-def stream_display(sock, source):
-    process = subprocess.Popen(software_command(source), stdout=subprocess.PIPE)
+def encoder_commands(source):
+    requested = os.getenv("SCRCPY_COMPAT_ENCODER", "auto")
+    if source == "kms" and requested in ("auto", "cedarc"):
+        helper = ROOT / "cedarc.py"
+        if os.access(helper, os.R_OK) and os.path.exists("/dev/cedar_dev_ve2"):
+            yield "cedarc", [sys.executable, str(helper), str(WIDTH), str(HEIGHT)]
+    yield "libx264", software_command(source)
+
+
+def encoder_units(command, video, timeout):
+    process = subprocess.Popen(command, stdout=subprocess.PIPE)
     try:
-        write_video_header(sock)
-        pts = 0
-        for unit in iter_pipe_units(process.stdout, sock):
-            pts = send_units(sock, [unit], pts)
+        yield from iter_pipe_units(process.stdout, video, timeout)
     finally:
         process.stdout.close()
         if process.poll() is None:
@@ -549,6 +566,33 @@ def stream_display(sock, source):
                     process.wait(timeout=1)
                 except subprocess.TimeoutExpired:
                     print("encoder did not exit after SIGKILL", file=sys.stderr)
+
+
+def stream_display(sock, source):
+    write_video_header(sock)
+    pts = 0
+    for name, command in encoder_commands(source):
+        hardware = name != "libx264"
+        units = encoder_units(command, sock, 3 if hardware else None)
+        first = True
+        try:
+            for unit in units:
+                if first and pts:
+                    # A new encoder needs fresh SPS/PPS, not a second session header.
+                    send_config(sock, unit)
+                pts = send_units(sock, [unit], pts)
+                first = False
+            reason = "encoder exited"
+        except (EOFError, BrokenPipeError, ConnectionResetError):
+            return
+        except (ValueError, OSError) as exc:
+            reason = str(exc)
+        finally:
+            units.close()
+        if select.select([sock], [], [], 0)[0]:
+            return
+        action = "using libx264" if hardware else "ending stream"
+        print(f"{name}: {reason}; {action}", file=sys.stderr)
 
 
 def send_video(sock, source):

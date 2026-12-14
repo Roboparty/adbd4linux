@@ -289,10 +289,19 @@ Useful environment variables:
 | `SCRCPY_COMPAT_STREAM` | H.264 file with AUDs for explicit testing without X11; defaults to 320×240 |
 | `SCRCPY_COMPAT_WIDTH` / `SCRCPY_COMPAT_HEIGHT` | Captured size |
 | `SCRCPY_COMPAT_FFMPEG` | ffmpeg executable |
+| `SCRCPY_COMPAT_ENCODER` | `auto` (default) or `cedarc` prefers available A733 hardware; `libx264` forces software |
 | `SCRCPY_COMPAT_DEVICE_NAME` | Device name shown by scrcpy |
 | `SCRCPY_COMPAT_UINPUT_NAME` | uinput device name |
 
 KMS capture generally requires DRM master or CAP_SYS_ADMIN. Use `scrcpy-display --stop` to leave the virtual desktop. `screencap -p` supports KMS; `screenrecord` and `wm` remain X11-only.
+
+No vendor SDK is needed at build time. A separate Python process uses ctypes to load
+libdrm and the verified A733 CedarC runtime (`libcedarc-dev-2.0.0-arm64` 1.0.4).
+Unknown library hashes fall back to software because the ABI is version-specific.
+It uses `/dev/cedar_dev_ve2` for one tightly packed linear XR24 output, dimensions divisible
+by 16 up to 1920×1088. A missing helper, startup failure, exit or three seconds without a
+complete frame triggers libx264 fallback in the same session. The helper also exits if
+the first 15 frames take over a second. X11 always uses software.
 
 This is a Linux compatibility layer, not a full Android scrcpy server:
 audio is disabled, Android clipboard/notifications/camera are not provided, and

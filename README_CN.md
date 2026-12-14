@@ -276,10 +276,15 @@ sudo scrcpy-display
 | `SCRCPY_COMPAT_DISPLAY` | 指定后优先使用 X11；未指定且 KMS 探测失败时使用 `:99` |
 | `SCRCPY_COMPAT_WIDTH` / `SCRCPY_COMPAT_HEIGHT` | 采集尺寸 |
 | `SCRCPY_COMPAT_FFMPEG` | ffmpeg 可执行文件 |
+| `SCRCPY_COMPAT_ENCODER` | `auto`（默认）或 `cedarc` 优先尝试可用的 A733 硬编，`libx264` 强制软编 |
 | `SCRCPY_COMPAT_DEVICE_NAME` | scrcpy 显示的设备名 |
 | `SCRCPY_COMPAT_UINPUT_NAME` | uinput 设备名 |
 
 KMS 读帧通常需要 DRM master 或 CAP_SYS_ADMIN（本机用 root）。停止虚拟桌面用 `scrcpy-display --stop`。`screencap -p` 支持 KMS；`screenrecord` 和 `wm` 仍面向 X11。
+
+构建无需厂商 SDK。独立 Python 进程用 ctypes 加载 libdrm 和板端 CedarC 运行库（`libcedarc-dev-2.0.0-arm64` 1.0.4）。因 ABI 与版本相关，仅启用校验值匹配的运行库。通过 `/dev/cedar_dev_ve2` 编码单屏、紧密排列的线性 XR24，宽高须为 16 的倍数，最大 1920×1088。缺库、启动失败、异常退出或 3 秒未输出完整帧时，同一会话回退到 libx264。X11 始终使用软编。
+
+若前 15 帧耗时超过 1 秒，硬编进程也会退出并触发软编回退。
 
 这是 Linux 兼容层，不是完整 Android scrcpy server：音频关闭，
 不支持 Android 剪贴板/通知/摄像头，非 ASCII 文本注入会跳过。

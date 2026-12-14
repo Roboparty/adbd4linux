@@ -105,6 +105,7 @@ install(PROGRAMS usr/bin/app_process DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(PROGRAMS usr/bin/scrcpy-display DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(PROGRAMS usr/lib/scrcpy-compat/fake_server.py DESTINATION ${CMAKE_INSTALL_LIBDIR}/scrcpy-compat)
 install(FILES "${SCRCPY_TEST_STREAM}" DESTINATION ${CMAKE_INSTALL_LIBDIR}/scrcpy-compat)
+install(FILES usr/lib/scrcpy-compat/cedarc.py DESTINATION ${CMAKE_INSTALL_LIBDIR}/scrcpy-compat)
 
 # Android command shims for the Linux desktop: screencap/screenrecord/input,
 # getprop/setprop, wm, logcat, dumpsys and settings.
