@@ -7,7 +7,7 @@ if [ -r /run/scrcpy-display.env ]; then
     . /run/scrcpy-display.env
 fi
 
-export SCRCPY_COMPAT_DISPLAY="${SCRCPY_COMPAT_DISPLAY:-:99}"
+export SCRCPY_COMPAT_DISPLAY="${SCRCPY_COMPAT_DISPLAY:-}"
 
 python=${PYTHON:-$(command -v python3 2>/dev/null || true)}
 if [ -z "$python" ]; then

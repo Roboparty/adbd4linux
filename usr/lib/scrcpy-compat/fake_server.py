@@ -3,21 +3,20 @@
 # Copyright (C) 2026 wentywenty
 """Small scrcpy 5.x compatibility server for a Linux target.
 
-This is intentionally a protocol probe: it emits a bundled H.264 test stream
-and maps the two useful control messages to Linux uinput. The capture backend
-is kept separate so a DRM/KMS source can replace the test stream later.
+Stream a DRM scanout or an explicitly selected X11 desktop over H.264.
 """
 
 import fcntl
 import ctypes
 import os
 import pathlib
+import re
+import select
 import shutil
 import socket
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
@@ -261,7 +260,14 @@ def android_key_to_linux(keycode):
     }.get(keycode)
 
 
-def handle_control(sock, ui, xinput):
+def shutdown(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
+def read_control(sock, ui, xinput):
     try:
         while True:
             msg_type = read_exact(sock, 1)[0]
@@ -323,12 +329,27 @@ def handle_control(sock, ui, xinput):
                     ui.emit(EV_KEY, KEY_ESC, 0 if action == 1 else 1)
                     ui.sync()
             else:
-                # Unsupported commands are length-variable; terminate rather
-                # than desynchronizing the control stream.
+                # Unknown lengths make further parsing unsafe. Still watch for EOF.
                 print("unsupported control message %d" % msg_type, file=sys.stderr, flush=True)
                 return
-    except (EOFError, OSError):
+    except EOFError:
         return
+
+
+def handle_control(sock, ui, xinput, video):
+    try:
+        try:
+            read_control(sock, ui, xinput)
+        except OSError:
+            # Input injection can fail while the control socket is still open.
+            pass
+        while sock.recv(4096):
+            pass
+    except OSError:
+        pass
+    finally:
+        # QtScrcpy waits for video EOF before closing its own video socket.
+        shutdown(video)
 
 
 def socket_name(args):
@@ -393,43 +414,58 @@ def split_h264(stream):
     return units or [stream]
 
 
-def capture_display():
-    fd, filename = tempfile.mkstemp(prefix="scrcpy-compat-", suffix=".h264")
-    os.close(fd)
-    command = [
-        FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
-        "-f", "x11grab", "-draw_mouse", "0", "-video_size", "%dx%d" % (WIDTH, HEIGHT),
-        "-framerate", "30", "-i", DISPLAY,
-        "-t", "1", "-c:v", "libx264", "-preset", "ultrafast",
-        "-tune", "zerolatency", "-x264-params", "aud=1",
-        "-pix_fmt", "yuv420p", "-f", "h264", filename,
-    ]
-    try:
-        subprocess.run(command, check=True, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.PIPE, timeout=8)
-        return pathlib.Path(filename).read_bytes()
-    except (OSError, subprocess.SubprocessError):
+def kms_size():
+    # scrcpy needs dimensions before the video stream and uinput are opened.
+    if not os.path.exists("/dev/dri/card0"):
         return None
-    finally:
-        try:
-            os.unlink(filename)
-        except OSError:
-            pass
+    try:
+        result = subprocess.run([
+            shutil.which("ffprobe", path=os.path.dirname(FFMPEG)) or "ffprobe",
+            "-v", "error", "-f", "kmsgrab", "-framerate", "30",
+            "-show_entries", "stream=width,height", "-of", "csv=p=0", "-i", "-",
+        ], capture_output=True, text=True, check=True, timeout=5)
+        width, height = map(int, result.stdout.strip().split(","))
+        if width > 0 and height > 0:
+            return width, height
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f"KMS probe failed ({exc}); check DRM access, trying X11", file=sys.stderr)
+        return None
+
+
+def select_source():
+    global DISPLAY, WIDTH, HEIGHT
+    if not DISPLAY and os.environ.get("SCRCPY_COMPAT_STREAM"):
+        return "file"
+    if not DISPLAY:
+        size = kms_size()
+        if size:
+            WIDTH, HEIGHT = size
+            return "kms"
+        DISPLAY = ":99"
+        WIDTH = int(os.environ.get("SCRCPY_COMPAT_WIDTH", "1280"))
+        HEIGHT = int(os.environ.get("SCRCPY_COMPAT_HEIGHT", "720"))
+    return "x11"
 
 
 def write_video_header(sock):
     write_all(sock, DEVICE_NAME.encode()[:63].ljust(64, b"\0"))
     write_all(sock, struct.pack(">I", 0x68323634))  # h264
-    write_all(sock, struct.pack(">III", 0x80000000, WIDTH, HEIGHT))
+    write_all(sock, struct.pack(">III", 0x80000000, WIDTH + WIDTH % 2, HEIGHT + HEIGHT % 2))
 
 
-def iter_pipe_units(pipe):
+def iter_pipe_units(pipe, video):
     pending = b""
     while True:
+        # Video is send-only. EOF also wakes us if the encoder has stalled.
+        ready, _, _ = select.select([pipe, video], [], [])
+        if video in ready:
+            return
         chunk = os.read(pipe.fileno(), 65536)
         if not chunk:
             break
         pending += chunk
+        if len(pending) > 16 * 1024 * 1024:
+            raise ValueError("missing H.264 access unit delimiter")
         while True:
             starts = []
             pos = 0
@@ -451,8 +487,22 @@ def iter_pipe_units(pipe):
         yield pending
 
 
+def send_config(sock, unit):
+    # scrcpy 5.x requires a separate config packet before the first video frame.
+    starts = list(re.finditer(rb"\x00\x00\x00?\x01(.)", unit, re.S))
+    config = bytearray()
+    for index, match in enumerate(starts):
+        if match[1][0] & 31 in (7, 8):  # Annex B SPS and PPS
+            end = starts[index + 1].start() if index + 1 < len(starts) else len(unit)
+            config.extend(unit[match.start():end])
+    if config:
+        write_all(sock, struct.pack(">QI", 1 << 62, len(config)) + config)
+
+
 def send_units(sock, units, pts=0):
     for unit in units:
+        if pts == 0:
+            send_config(sock, unit)
         key = b"\0\0\1\x65" in unit or b"\0\0\0\1\x65" in unit
         flags = (1 << 61) if key else 0
         packet = struct.pack(">Q I", flags | pts, len(unit))
@@ -461,49 +511,55 @@ def send_units(sock, units, pts=0):
     return pts
 
 
-def stream_display(sock):
-    command = [
-        FFMPEG, "-hide_banner", "-loglevel", "error",
-        "-f", "x11grab", "-draw_mouse", "0", "-video_size", "%dx%d" % (WIDTH, HEIGHT),
-        "-framerate", "30", "-i", DISPLAY,
+def software_command(source):
+    if source == "kms":
+        capture = ["-f", "kmsgrab", "-framerate", "30", "-i", "-"]
+    else:
+        capture = ["-f", "x11grab", "-draw_mouse", "0", "-video_size", "%dx%d" % (WIDTH, HEIGHT),
+                   "-framerate", "30", "-i", DISPLAY]
+    filters = ["hwdownload", "format=bgr0"] if source == "kms" else []
+    if WIDTH % 2 or HEIGHT % 2:
+        filters.append("pad=ceil(iw/2)*2:ceil(ih/2)*2")
+    if filters:
+        capture.extend(["-vf", ",".join(filters)])
+    return [
+        FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", *capture,
         "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
         "-x264-params", "aud=1", "-pix_fmt", "yuv420p", "-flush_packets", "1",
         "-f", "h264", "pipe:1",
     ]
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+
+def stream_display(sock, source):
+    process = subprocess.Popen(software_command(source), stdout=subprocess.PIPE)
     try:
         write_video_header(sock)
         pts = 0
-        for unit in iter_pipe_units(process.stdout):
+        for unit in iter_pipe_units(process.stdout, sock):
             pts = send_units(sock, [unit], pts)
     finally:
-        process.terminate()
-        process.wait(timeout=2)
+        process.stdout.close()
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                try:
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    print("encoder did not exit after SIGKILL", file=sys.stderr)
 
 
-def send_video(sock):
-    if DISPLAY:
-        stream_display(sock)
+def send_video(sock, source):
+    if source != "file":
+        stream_display(sock, source)
         return
-    first = True
-    pts_base = 0
-    while True:
-        stream = capture_display() if DISPLAY else None
-        if stream is None:
-            stream = STREAM.read_bytes()
-        if first:
-            write_video_header(sock)
-            first = False
-        pts = pts_base
-        for unit in split_h264(stream):
-            key = b"\0\0\1\x65" in unit or b"\0\0\0\1\x65" in unit
-            flags = (1 << 61) if key else 0
-            write_all(sock, struct.pack(">Q I", flags | pts, len(unit)) + unit)
-            pts += 33333
-            time.sleep(1 / 30)
-        pts_base = pts
-        if not DISPLAY:
-            return
+    write_video_header(sock)
+    pts = 0
+    for unit in split_h264(STREAM.read_bytes()):
+        pts = send_units(sock, [unit], pts)
+        time.sleep(1 / 30)
 
 
 def main(argv):
@@ -512,20 +568,28 @@ def main(argv):
     audio = not any(arg == "audio=false" for arg in args)
     control = not any(arg == "control=false" for arg in args)
     video, audio_sock, ctl = make_connections(socket_name(args), tunnel, audio, control)
+    source = select_source()
     if audio_sock is not None:
         # The client accepts a disabled audio stream and continues with video.
         write_all(audio_sock, b"\0\0\0\0")
     ui = UInput()
     xinput = X11Input()
+    worker = None
     if ctl is not None:
-        threading.Thread(target=handle_control, args=(ctl, ui, xinput), daemon=True).start()
+        worker = threading.Thread(target=handle_control, args=(ctl, ui, xinput, video), daemon=True)
+        worker.start()
     try:
-        send_video(video)
+        send_video(video, source)
+    except (BrokenPipeError, ConnectionResetError):
+        pass
     finally:
+        shutdown(video)
+        if ctl is not None:
+            shutdown(ctl)
+            worker.join()
+            ctl.close()
         ui.close()
         xinput.close()
-        if ctl is not None:
-            ctl.close()
         if audio_sock is not None:
             audio_sock.close()
         video.close()

@@ -262,14 +262,15 @@ them before running `usbdevice` manually.
 
 ### scrcpy
 
-With native scrcpy 5.x on the host, the target can serve a Linux/X11 desktop
-through the compatibility entry point:
+Use scrcpy 5.x on the host. Unless X11 is selected, the server probes
+`/dev/dri/card0` with ffprobe and streams the active plane (linear XR24)
+with FFmpeg kmsgrab and libx264 at a target of 30 FPS. This requires DRM framebuffer access.
 
 ```bash
 scrcpy --no-audio
 ```
 
-On the target, start the display environment:
+To mirror an X11 virtual desktop instead, first run on the target:
 
 ```bash
 sudo scrcpy-display
@@ -284,13 +285,16 @@ Useful environment variables:
 
 | Variable | Meaning |
 | --- | --- |
-| `SCRCPY_COMPAT_DISPLAY` | X11 display, default `:99` |
+| `SCRCPY_COMPAT_DISPLAY` | Explicit X11 display overrides KMS; fallback `:99` if KMS probing fails |
+| `SCRCPY_COMPAT_STREAM` | H.264 file with AUDs for explicit testing without X11; defaults to 320×240 |
 | `SCRCPY_COMPAT_WIDTH` / `SCRCPY_COMPAT_HEIGHT` | Captured size |
 | `SCRCPY_COMPAT_FFMPEG` | ffmpeg executable |
 | `SCRCPY_COMPAT_DEVICE_NAME` | Device name shown by scrcpy |
 | `SCRCPY_COMPAT_UINPUT_NAME` | uinput device name |
 
-This is a Linux/Xvfb compatibility layer, not a full Android scrcpy server:
+KMS capture generally requires DRM master or CAP_SYS_ADMIN. Use `scrcpy-display --stop` to leave the virtual desktop. `screencap -p` supports KMS; `screenrecord` and `wm` remain X11-only.
+
+This is a Linux compatibility layer, not a full Android scrcpy server:
 audio is disabled, Android clipboard/notifications/camera are not provided, and
 non-ASCII text injection is skipped.
 

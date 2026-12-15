@@ -214,7 +214,7 @@ uint32 packet_size
 
 Flags: `1 << 63` session, `1 << 62` codec config, `1 << 61` key frame.
 
-The current implementation uses ffmpeg `x11grab` to produce H.264 and splits
+The server probes DRM/KMS unless X11 is selected, falls back to `x11grab` if probing fails, and splits H.264
 access units on AUD (NAL type 9) at about 30 FPS. Capture disables cursor
 drawing (`draw_mouse=0`); the host draws its own pointer to avoid lag.
 
@@ -236,7 +236,7 @@ Known boundaries:
 
 - Only screen, touch, keyboard and wheel paths are provided; audio is disabled.
 - No Android clipboard, notifications, camera or UHID support.
-- `Xvfb` and `ffmpeg` are required for video.
+- Video requires FFmpeg; KMS needs ffprobe and framebuffer access, virtual desktops need Xvfb.
 - Type `4` maps to Escape as a desktop approximation.
 - High-resolution screens and many small files are limited by ffmpeg/x264 and
   the USB link.
@@ -257,7 +257,7 @@ Implementation notes:
   `ANDROID_COMPAT_RELEASE` / `ANDROID_COMPAT_SDK`.
 - `settings` and `getprop` store values in `/run` when possible, falling back
   to the user's home directory.
-- `screencap` uses ffmpeg `x11grab`; `screenrecord` uses x264.
+- `screencap` supports `kmsgrab` and `x11grab`; `screenrecord` uses X11 and x264.
 - `input text` supports ASCII/Latin-1 only; non-ASCII text is skipped.
 - `wm` cannot resize Xvfb and returns failure for write operations.
 - `logcat -c` does not clear journald and only prints a notice.
