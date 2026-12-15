@@ -294,6 +294,8 @@ Useful environment variables:
 
 KMS capture generally requires DRM master or CAP_SYS_ADMIN. Use `scrcpy-display --stop` to leave the virtual desktop. `screencap -p` supports KMS; `screenrecord` and `wm` remain X11-only.
 
+If hardware encoding fails, scrcpy automatically falls back to software encoding.
+
 This is a Linux compatibility layer, not a full Android scrcpy server:
 audio is disabled, Android clipboard/notifications/camera are not provided, and
 non-ASCII text injection is skipped.

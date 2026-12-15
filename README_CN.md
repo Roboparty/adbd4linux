@@ -281,6 +281,8 @@ sudo scrcpy-display
 
 KMS 读帧通常需要 DRM master 或 CAP_SYS_ADMIN（本机用 root）。停止虚拟桌面用 `scrcpy-display --stop`。`screencap -p` 支持 KMS；`screenrecord` 和 `wm` 仍面向 X11。
 
+硬件编码失败时，scrcpy 自动回退到软件编码。
+
 这是 Linux 兼容层，不是完整 Android scrcpy server：音频关闭，
 不支持 Android 剪贴板/通知/摄像头，非 ASCII 文本注入会跳过。
 

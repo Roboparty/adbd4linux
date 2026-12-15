@@ -1,3 +1,10 @@
+adbd (1.0.17-1) unstable; urgency=medium
+
+  * Add optional A733 H.264 hardware encoding for scrcpy using ctypes.
+  * Select the encoder at runtime and fall back to libx264 on failure.
+
+ -- liyihc <liyihc@outlook.com>  Mon, 14 Dec 2026 20:41:50 +0800
+
 adbd (1.0.16-1) unstable; urgency=medium
 
   * Add DRM/KMS support to screencap and scrcpy with X11 fallback.
