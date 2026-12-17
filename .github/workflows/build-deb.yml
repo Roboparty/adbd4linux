@@ -39,9 +39,23 @@ jobs:
             rm -rf "$path"
             git init -q "$path"
             git -C "$path" remote add origin "$url"
-            git -C "$path" fetch -q --depth 1 origin "$sha"
-            git -C "$path" checkout -q FETCH_HEAD
-            echo "submodule $path -> ${sha:0:7}"
+            fetched=no
+            for attempt in 1 2 3 4 5 6 7 8; do
+              if timeout 60 git -C "$path" \
+                  -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
+                  fetch -q --depth 1 origin "$sha"; then
+                git -C "$path" checkout -q FETCH_HEAD
+                echo "submodule $path -> ${sha:0:7} (attempt $attempt)"
+                fetched=yes
+                break
+              fi
+              echo "submodule $path fetch failed (attempt $attempt), retrying..." >&2
+              sleep $((attempt * 5))
+            done
+            if [ "$fetched" != yes ]; then
+              echo "::error::failed to fetch submodule $path ($sha) from $url"
+              exit 1
+            fi
           done
 
       - name: Tag vs changelog version check
